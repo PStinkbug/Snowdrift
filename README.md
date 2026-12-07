@@ -37,8 +37,6 @@ cd snowdrift
 open Snowdrift.app
 ```
 
-If your mac thinks that this software is malware, go to privacy & security in System Settings and click open anyway.
-
 Look for the snowflake in your menu bar.
 
 ## Project layout
@@ -52,7 +50,6 @@ Look for the snowflake in your menu bar.
 
 ## Ideas for contributions
 
-- A ton of the cpu is used currently when the app is ran
 - Push snow around with the mouse
 - A snowman that builds itself on the Dock
 - Icicles under windows

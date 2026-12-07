@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var timer: Timer?
     private var lastTick = CACurrentMediaTime()
-    private var frameCount = 0
+    private var lastWindowRefresh: CFTimeInterval = 0
     private var enabled = true
     private var pauseWhenFull = true
     private var heightLabel = NSTextField(labelWithString: "")
@@ -103,7 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startTimer() {
         timer?.invalidate()
         lastTick = CACurrentMediaTime()
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
+        // 30 frames a second is plenty for slow snow and halves the CPU use.
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 0.005
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
@@ -113,8 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dt = min(CGFloat(now - lastTick), 0.05)
         lastTick = now
 
-        frameCount += 1
-        if frameCount % 6 == 1 {   // ~10x per second is plenty for window tracking
+        // Looking up every window is one of the pricier calls, so only do it a few times a second.
+        if now - lastWindowRefresh > 0.25 {
+            lastWindowRefresh = now
             sim.refreshWindows(ownPID: ProcessInfo.processInfo.processIdentifier)
         }
 

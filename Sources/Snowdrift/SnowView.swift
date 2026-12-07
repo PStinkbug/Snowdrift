@@ -2,7 +2,6 @@ import AppKit
 
 final class SnowView: NSView {
     private static let alphas: [CGFloat] = [0.5, 0.8, 0.96]
-    private static let blurs: [CGFloat] = [1, 2, 3]
 
     private let sim: Simulation
     private let origin: CGPoint   // this screen's origin in global coordinates
@@ -67,11 +66,14 @@ final class SnowView: NSView {
                 ctx.addPath(region)   // keep the bottom pile behind any windows
                 ctx.clip()
             }
-            ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 4,
-                          color: NSColor(calibratedRed: 0.2, green: 0.3, blue: 0.5, alpha: 0.5).cgColor)
             ctx.setFillColor(NSColor(white: 0.98, alpha: 1).cgColor)
             ctx.addPath(path)
             ctx.fillPath()
+            // A thin outline instead of a blurred shadow: looks similar, costs almost nothing.
+            ctx.setStrokeColor(NSColor(calibratedRed: 0.45, green: 0.55, blue: 0.72, alpha: 0.55).cgColor)
+            ctx.setLineWidth(1.2)
+            ctx.addPath(path)
+            ctx.strokePath()
             ctx.restoreGState()
         }
     }
@@ -165,17 +167,36 @@ final class SnowView: NSView {
 
     private func drawFlakes(_ ctx: CGContext) {
         let visible = CGRect(origin: origin, size: bounds.size).insetBy(dx: -8, dy: -8)
+
+        // Sort the flakes that are actually on this screen into their three depth layers.
+        var buckets: [[Flake]] = [[], [], []]
+        for f in sim.flakes where !f.hidden && visible.contains(CGPoint(x: f.x, y: f.y)) {
+            buckets[f.layer].append(f)
+        }
+
         for layer in 0..<3 {
-            ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: SnowView.blurs[layer],
-                          color: NSColor(white: 0.1, alpha: 0.4).cgColor)
+            let list = buckets[layer]
+            if list.isEmpty { continue }
+            let round = (layer == 2)   // big flakes are round; the tiny ones are cheap little squares
+
+            if layer > 0 {
+                // Faint dark halo so flakes stay visible on white windows (far cheaper than a blur shadow).
+                ctx.setFillColor(NSColor(white: 0.15, alpha: 0.25).cgColor)
+                ctx.beginPath()
+                for f in list { addShape(ctx, f, grow: 0.8, round: round) }
+                ctx.fillPath()
+            }
+
             ctx.setFillColor(NSColor(white: 1, alpha: SnowView.alphas[layer]).cgColor)
             ctx.beginPath()
-            for f in sim.flakes where f.layer == layer && !f.hidden && visible.contains(CGPoint(x: f.x, y: f.y)) {
-                ctx.addEllipse(in: CGRect(x: f.x - f.r, y: f.y - f.r, width: f.r * 2, height: f.r * 2))
-            }
+            for f in list { addShape(ctx, f, grow: 0, round: round) }
             ctx.fillPath()
-            ctx.restoreGState()
         }
+    }
+
+    private func addShape(_ ctx: CGContext, _ f: Flake, grow: CGFloat, round: Bool) {
+        let r = f.r + grow
+        let rect = CGRect(x: f.x - r, y: f.y - r, width: r * 2, height: r * 2)
+        if round { ctx.addEllipse(in: rect) } else { ctx.addRect(rect) }
     }
 }
