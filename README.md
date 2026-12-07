@@ -37,6 +37,8 @@ cd snowdrift
 open Snowdrift.app
 ```
 
+If your mac thinks that this software is malware, go to privacy & security in System Settings and click open anyway.
+
 Look for the snowflake in your menu bar.
 
 ## Project layout
