@@ -52,6 +52,7 @@ Look for the snowflake in your menu bar.
 
 ## Ideas for contributions
 
+- A ton of the cpu is used currently when the app is ran
 - Push snow around with the mouse
 - A snowman that builds itself on the Dock
 - Icicles under windows
