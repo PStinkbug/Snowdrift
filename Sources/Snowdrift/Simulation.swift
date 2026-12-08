@@ -158,6 +158,8 @@ final class Simulation {
     private(set) var visibleRegion: CGPath?
 
     private var stepCount = 0
+    private var snowmobileCooldown: CGFloat = 0   // seconds before it may come by itself again
+    private let windowManagerDefaults = UserDefaults(suiteName: "com.apple.WindowManager")
 
     /// One entry per screen: true when windows cover (nearly) the whole visible area.
     private(set) var screenFilled: [Bool] = []
@@ -251,7 +253,7 @@ final class Simulation {
 
     /// Sends the snowmobile by itself once the bottom pile has reached the max height.
     private func sendSnowmobilesIfFull() {
-        guard pilesEnabled, autoSnowmobile else { return }
+        guard pilesEnabled, autoSnowmobile, snowmobileCooldown <= 0 else { return }
         for (i, f) in floors.enumerated() {
             if (f.heights.max() ?? 0) >= f.maxH - 1 {
                 sendSnowmobile(floorIndex: i, fromRight: Bool.random())
@@ -275,6 +277,18 @@ final class Simulation {
                     cleared = true
                 }
             }
+            // Piles on windows sitting near the bottom of the screen get plowed too
+            // (e.g. a window pushed mostly off the bottom edge).
+            for ws in windowSurfaces where ws.edgeY <= floor.edgeY + 250 {
+                for k in ws.heights.indices where ws.heights[k] > 0 {
+                    let cx = ws.minX + (CGFloat(k) + 0.5) * Surface.colW
+                    if abs(cx - m.x) < 36 {
+                        ws.heights[k] = 0
+                        cleared = true
+                    }
+                }
+            }
+
             if cleared {
                 // Throw some snow up and forward from the front of the snowmobile.
                 for _ in 0..<2 {
@@ -294,6 +308,8 @@ final class Simulation {
 
             if (m.dir < 0 && m.x < floor.minX - 80) || (m.dir > 0 && m.x > floor.maxX + 80) {
                 m.done = true
+                floor.clear()              // make sure nothing is left behind
+                snowmobileCooldown = 20
             }
             snowmobiles[i] = m
         }
@@ -310,6 +326,7 @@ final class Simulation {
         ) as? [[String: Any]] else { return }
 
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let stageManagerOn = windowManagerDefaults?.bool(forKey: "GlobalStageManagerEnabled") ?? false
         var rects: [CGRect] = []
         var seen = Set<Int>()
 
@@ -330,19 +347,28 @@ final class Simulation {
             let z = rects.count
             rects.append(rect)
 
+            // Stage Manager's side thumbnails are scaled and tilted, so their reported frames don't
+            // match what you see. Snow can't sit on them properly, so they never get piles.
+            if stageManagerOn && isStageThumbnail(rect) { continue }
+
             // Skip maximized / fullscreen windows whose top edge is off the visible area.
             guard rect.maxY < bounds.maxY - 40 else { continue }
             seen.insert(id)
 
+            // Window corners are rounded, so keep the snow clear of them or it hangs in mid-air.
+            let inset: CGFloat = 22
+            let sMinX = rect.minX + inset
+            let sMaxX = rect.maxX - inset
+
             if let s = byWindowID[id] {
-                if abs(s.minX - rect.minX) > 1 || abs(s.maxX - rect.maxX) > 1 || abs(s.edgeY - rect.maxY) > 1 {
+                if abs(s.minX - sMinX) > 1 || abs(s.maxX - sMaxX) > 1 || abs(s.edgeY - rect.maxY) > 1 {
                     release(s)   // window moved or resized: the snow falls off
-                    byWindowID[id] = Surface(minX: rect.minX, maxX: rect.maxX, edgeY: rect.maxY, z: z)
+                    byWindowID[id] = Surface(minX: sMinX, maxX: sMaxX, edgeY: rect.maxY, z: z)
                 } else {
                     s.z = z
                 }
             } else {
-                byWindowID[id] = Surface(minX: rect.minX, maxX: rect.maxX, edgeY: rect.maxY, z: z)
+                byWindowID[id] = Surface(minX: sMinX, maxX: sMaxX, edgeY: rect.maxY, z: z)
             }
         }
 
@@ -366,13 +392,22 @@ final class Simulation {
         updateFilled()
     }
 
+    /// Small windows hugging the left or right edge of a screen are Stage Manager thumbnails.
+    private func isStageThumbnail(_ rect: CGRect) -> Bool {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) })
+        else { return false }
+        let f = screen.frame
+        return rect.width <= 300 && (rect.minX - f.minX <= 70 || f.maxX - rect.maxX <= 70)
+    }
+
     /// Snow that ends up underneath a window (e.g. you opened a window over it) is wiped out.
     private func clearBuriedSnow() {
         // Only piles on windows are wiped out. The bottom pile stays put (it just hides behind windows).
+        // A window top that lies inside another window (a popup, a dropdown) can't hold snow either.
         for s in windowSurfaces {
             for i in s.heights.indices where s.heights[i] > 0 {
                 let x = s.minX + (CGFloat(i) + 0.5) * Surface.colW
-                if covered(x: x, y: s.edgeY + 1, z: s.z) { s.heights[i] = 0 }
+                if insideOtherWindow(x: x, y: s.edgeY + 1, except: s.z) { s.heights[i] = 0 }
             }
         }
     }
@@ -413,9 +448,10 @@ final class Simulation {
         }
     }
 
-    private func covered(x: CGFloat, y: CGFloat, z: Int) -> Bool {
+    /// True if the point lies inside any window other than the one at index `z`.
+    private func insideOtherWindow(x: CGFloat, y: CGFloat, except z: Int) -> Bool {
         let p = CGPoint(x: x, y: y)
-        for i in 0..<min(z, windowRects.count) where windowRects[i].contains(p) { return true }
+        for (i, r) in windowRects.enumerated() where i != z && r.contains(p) { return true }
         return false
     }
 
@@ -428,6 +464,7 @@ final class Simulation {
 
     func step(_ dt: CGFloat) {
         time += dt
+        if snowmobileCooldown > 0 { snowmobileCooldown -= dt }
 
         // Wind: a base strength with slow gusts, optionally swinging between left and right.
         let gust = 0.8 + 0.2 * sin(time * 0.6) + 0.1 * sin(time * 1.7 + 1)
@@ -504,7 +541,7 @@ final class Simulation {
         for s in list {
             guard f.x >= s.minX, f.x <= s.maxX else { continue }
             let line = s.edgeY + s.height(at: f.x)
-            if oldY >= line && f.y < line && !covered(x: f.x, y: s.edgeY + 1, z: s.z) {
+            if oldY >= line && f.y < line && !insideOtherWindow(x: f.x, y: s.edgeY + 1, except: s.z) {
                 if f.kind == 0 {
                     s.add(at: f.x, amount: 0.35 + f.r * 0.18)
                 } else {

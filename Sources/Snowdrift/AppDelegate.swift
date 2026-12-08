@@ -1,10 +1,15 @@
 import AppKit
 import ServiceManagement
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let sim = Simulation()
     private var overlays: [NSWindow] = []
     private var statusItem: NSStatusItem!
+    private let mainMenu: NSMenu = {
+        let m = NSMenu()
+        m.autoenablesItems = false   // never let AppKit grey out our items (like the slider) on its own
+        return m
+    }()
     private var timer: Timer?
     private var lastTick = CACurrentMediaTime()
     private var lastWindowRefresh: CFTimeInterval = 0
@@ -20,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.image = icon
         if icon == nil { statusItem.button?.title = "❄️" }
 
+        mainMenu.delegate = self
         rebuildOverlays()
         buildMenu()
         startTimer()
@@ -47,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sim.windDirection = WindDirection(rawValue: d.integer(forKey: "windDirection")) ?? .shifting
         sim.pilesEnabled = d.bool(forKey: "piles")
         pauseWhenFull = d.bool(forKey: "pauseWhenFull")
-        sim.maxPileHeight = CGFloat(min(max(d.double(forKey: "maxPileHeight"), 10), 120))
+        sim.maxPileHeight = CGFloat(min(max(d.double(forKey: "maxPileHeight"), 20), 120))
         sim.autoSnowmobile = d.bool(forKey: "autoSnowmobile")
     }
 
@@ -147,7 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenu() {
         saveSettings()
-        let menu = NSMenu()
+        let menu = mainMenu
+        menu.removeAllItems()
 
         menu.addItem(item(enabled ? "Turn Snow Off" : "Turn Snow On", #selector(toggleEnabled)))
         menu.addItem(.separator())
@@ -204,7 +211,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(login)
         menu.addItem(item("Quit Snowdrift", #selector(quit), key: "q"))
 
-        statusItem.menu = menu
+        if statusItem.menu !== menu { statusItem.menu = menu }
+    }
+
+    /// The menu is rebuilt every time it opens, so the slider always starts fresh.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === mainMenu { buildMenu() }
     }
 
     private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
@@ -272,15 +284,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         heightLabel.font = NSFont.menuFont(ofSize: 13)
         heightLabel.frame = NSRect(x: 18, y: 27, width: 204, height: 17)
 
-        let slider = NSSlider(value: Double(sim.maxPileHeight), minValue: 10, maxValue: 120,
+        let slider = NSSlider(value: Double(sim.maxPileHeight), minValue: 20, maxValue: 120,
                               target: self, action: #selector(heightChanged(_:)))
         slider.frame = NSRect(x: 18, y: 5, width: 204, height: 20)
+        slider.isEnabled = true
+        slider.isContinuous = true
 
         container.addSubview(heightLabel)
         container.addSubview(slider)
 
         let item = NSMenuItem()
         item.view = container
+        item.isEnabled = true
         return item
     }
 
